@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Badminton club</title>
+<style>
+:root{color-scheme:light;--bg:#eef4f1;--card:#fff;--ink:#10352b;--court:#146b52;--shuttle:#f2d544;--line:#c5d8d0}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d211b;--card:#142e26;--ink:#e6f2ed;--court:#1d8a69;--line:#2d5044}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--court);color:#fff;padding:14px;border-bottom:6px solid var(--shuttle)}
+header h1{margin:0 0 8px;font-size:1.4rem}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px}
+button,input,select,textarea{font:inherit;padding:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{cursor:pointer}
+nav button[aria-current],.go{background:var(--shuttle);color:#10352b;font-weight:700}
+main{padding:10px;max-width:800px;margin:auto}
+label{display:block;margin-bottom:8px;font-weight:600}
+label>*{display:block;width:100%}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card);margin-top:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+#msg{font-weight:600;padding:0 10px;min-height:1.5em}
+</style>
+</head>
+<body>
+<header>
+  <h1>Badminton club</h1>
+  <select id="team" aria-label="Team"><option>Bengaluru</option><option>Shivamogga</option></select>
+  <input id="code" type="password" placeholder="Team code" aria-label="Team code">
+  <button id="login" class="go">Open</button>
+</header>
+<nav id="nav"></nav>
+<p id="msg" role="status">Enter the team code and press Open.</p>
+<main id="main"></main>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbxodaewvX2Ntz0OBnZ1NMNARngrTaS1RvY2dXkpi65Lt5uFbOQ6meVzczMz4lZ32UrXYw/exec";
+
+const $ = id => document.getElementById(id);
+const PAGES = ["Dashboard","Teams","Players","Court Bookings","Sessions","Attendance","Performance","Calendar","Notifications","Reports","Community","Admin Settings"];
+// [field, label, input type]
+const FORMS = {
+  "Players": ["player", [["name","Member name"]]],
+  "Court Bookings": ["booking", [["date","Date","date"],["time","Time","time"],["court","Court / venue"]]],
+  "Sessions": ["session", [["date","Date","date"],["time","Time","time"],["venue","Venue"]]],
+  "Attendance": ["attendance", [["date","Date","date"],["player","Member","player"],["timeIn","Time in","time"],["timeOut","Time out","time"]]],
+  "Performance": ["performance", [["date","Date","date"],["player","Member","player"],["rating","Rating (1 to 10)","number"],["notes","Notes"]]],
+  "Notifications": ["notice", [["message","Notice","textarea"]]],
+  "Community": ["post", [["author","Your name"],["message","Message","textarea"]]]
+};
+let data = [], page = "Dashboard", loaded = false;
+
+const el = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
+const of = type => data.filter(r => r.type === type && r.team === $("team").value);
+const today = () => new Date().toLocaleDateString("en-CA");
+
+async function api(body) {
+  $("msg").textContent = "Please wait…";
+  try {
+    const res = await fetch(API_URL, {method: "POST", body: JSON.stringify({...body, code: $("code").value})});
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error);
+    data = out.rows; loaded = true;
+    $("msg").textContent = "Done.";
+    render();
+    return true;
+  } catch (e) { $("msg").textContent = "Failed: " + e.message; return false; }
+}
+
+function table(head, rows) {
+  const box = el("div"), t = el("table");
+  box.className = "scroll";
+  if (!rows.length) return el("p", "Nothing here yet.");
+  [head, ...rows].forEach((r, i) => {
+    const tr = t.insertRow();
+    r.forEach(v => { const c = el(i ? "td" : "th"); c.append(v ?? ""); tr.append(c); });
+  });
+  box.append(t);
+  return box;
+}
+
+function removeButton(id) {
+  const b = el("button", "Delete");
+  b.onclick = () => {
+    const admin = $("admin")?.value || sessionStorage.getItem("admin");
+    if (!admin) { $("msg").textContent = "Enter the admin code in Admin Settings first."; return; }
+    if (b.textContent === "Delete") { b.textContent = "Confirm delete"; return; }
+    api({action: "delete", id, admin});
+  };
+  return b;
+}
+
+function formPage(main) {
+  const [type, fields] = FORMS[page], inputs = {};
+  for (const [key, label, kind = "text"] of fields) {
+    const wrap = el("label", label);
+    const input = el(kind === "player" ? "select" : kind === "textarea" ? "textarea" : "input");
+    if (kind === "player") of("player").forEach(p => input.add(new Option(p.name)));
+    else if (kind !== "textarea") input.type = kind;
+    if (kind === "date") input.value = today();
+    if (kind === "number") { input.min = 1; input.max = 10; }
+    input.maxLength = 300;
+    inputs[key] = input; wrap.append(input); main.append(wrap);
+  }
+  const save = el("button", page === "Players" ? "Add member" : "Save");
+  save.className = "go";
+  save.onclick = async () => {
+    const record = {type, team: $("team").value};
+    for (const k in inputs) {
+      record[k] = inputs[k].value.trim();
+      if (!record[k] && k !== "notes") { $("msg").textContent = "Fill in all the fields."; return; }
+    }
+    if (type === "attendance" && record.timeOut <= record.timeIn) { $("msg").textContent = "Time out must be after time in."; return; }
+    if (type === "performance" && !(record.rating >= 1 && record.rating <= 10)) { $("msg").textContent = "Rating must be 1 to 10."; return; }
+    save.disabled = true;
+    await api({action: "add", record});
+    save.disabled = false;
+  };
+  main.append(save, table([...fields.map(f => f[1]), ""],
+    of(type).reverse().map(r => [...fields.map(f => r[f[0]]), removeButton(r.id)])));
+}
+
+function report() {
+  return of("player").map(p => {
+    const att = of("attendance").filter(a => a.player === p.name);
+    const perf = of("performance").filter(a => a.player === p.name);
+    const mins = t => t.split(":")[0] * 60 + +t.split(":")[1];
+    const hours = att.reduce((s, a) => s + mins(a.timeOut) - mins(a.timeIn), 0) / 60;
+    const avg = perf.length ? (perf.reduce((s, a) => s + +a.rating, 0) / perf.length).toFixed(1) : "-";
+    return [p.name, att.length, hours.toFixed(1), avg];
+  });
+}
+
+const upcoming = () => [...of("session").map(s => [s.date, s.time, "Session", s.venue]),
+  ...of("booking").map(b => [b.date, b.time, "Court booking", b.court])]
+  .filter(r => r[0] >= today()).sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]));
+
+function render() {
+  $("nav").replaceChildren(...PAGES.map(p => {
+    const b = el("button", p);
+    if (p === page) b.setAttribute("aria-current", "page");
+    b.onclick = () => { page = p; render(); };
+    return b;
+  }));
+  const main = $("main");
+  main.replaceChildren(el("h2", `${page}: ${$("team").value}`));
+  if (!loaded) return;
+  if (FORMS[page]) formPage(main);
+  else if (page === "Dashboard") {
+    main.append(table(["Summary", "Count"], [
+      ["Members", of("player").length],
+      ["Attended today", of("attendance").filter(a => a.date === today()).length],
+      ["Upcoming sessions and bookings", upcoming().length],
+      ["Notices", of("notice").length]]));
+  } else if (page === "Teams") {
+    main.append(table(["Team", "Members"], ["Bengaluru", "Shivamogga"].map(t =>
+      [t, data.filter(r => r.type === "player" && r.team === t).map(r => r.name).join(", ") || "None yet"])));
+  } else if (page === "Calendar") {
+    main.append(table(["Date", "Time", "Type", "Place"], upcoming()));
+  } else if (page === "Reports") {
+    const head = ["Member", "Days attended", "Hours", "Average rating"], rows = report();
+    const b = el("button", "Download CSV");
+    b.onclick = () => {
+      const csv = [head, ...rows].map(r => r.map(v => `"${String(v).replace(/^[=+\-@](?=.)/, "'$&").replace(/"/g, '""')}"`).join(",")).join("\n");
+      const a = el("a");
+      a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
+      a.download = `${$("team").value}-report.csv`;
+      a.click();
+    };
+    main.append(b, table(head, rows));
+  } else {
+    const wrap = el("label", "Admin code (needed to delete records)"), input = el("input");
+    input.type = "password"; input.id = "admin";
+    input.value = sessionStorage.getItem("admin") || "";
+    input.oninput = () => sessionStorage.setItem("admin", input.value);
+    wrap.append(input); main.append(wrap);
+  }
+}
+
+$("login").onclick = () => api({action: "list"});
+$("team").onchange = render;
+render();
+</script>
+</body>
+</html>
